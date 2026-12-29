@@ -293,15 +293,18 @@ function state(user) {
   return out;
 }
 
-function calendar(user, doctorId) {
+function calendar(user, doctorId, from) {
   need(user, STAFF);
   const doctor = find('doctors', doctorId);
+  const today = localDay(new Date());
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(from) && from > today ? from : today;
   return Array.from({ length: 14 }, (_, i) => {
-    const d = new Date(); d.setDate(d.getDate() + i);
-    const date = localDay(d), all = slots(doctor, date);
+    const d = new Date(`${start}T00:00:00`); d.setDate(d.getDate() + i);
+    const date = localDay(d), all = slots(doctor, date), now = new Date();
     const taken = db.prepare("SELECT time FROM appointments WHERE doctor_id = ? AND date = ? AND status != 'Скасовано'").all(doctor.id, date).map(a => a.time);
-    const past = i === 0 ? `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
-    return { date, total: all.length, free: all.filter(t => t >= past && !taken.includes(t)).length };
+    const past = date === today ? `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}` : '';
+    const cells = Object.fromEntries(all.map(t => [t, taken.includes(t) ? 'busy' : t < past ? 'past' : 'free']));
+    return { date, cells };
   });
 }
 
@@ -313,7 +316,7 @@ function schedule(user, day) {
       const appointment = db.prepare(`
         SELECT a.id, p.name AS patient FROM appointments a
         JOIN patients p ON p.id = a.patient_id
-        WHERE doctor_id = ? AND date = ? AND time = ? AND status != 'Скасовано'
+        WHERE doctor_id = ? AND date = ? AND time = ? AND a.status != 'Скасовано'
       `).get(doctor.id, day, time);
       cells[time] = { busy: Boolean(appointment) };
       if (appointment && user.role !== 'patient') Object.assign(cells[time], appointment);
@@ -342,11 +345,13 @@ function action(user, pathname, body) {
   if (pathname === '/api/requests') {
     need(user, ['patient', 'admin']);
     const patient = user.role === 'patient' ? user.patient_id : find('patients', number(body.patient_id)).id;
-    const doctor = body.doctor_id ? number(body.doctor_id) : null;
+    if (!body.doctor_id) fail('Оберіть лікаря.');
+    const doctor = number(body.doctor_id);
     const date = body.date || null;
     const time = body.time || null;
     if (date && date < localDay(new Date())) fail('Дата вже минула.');
     if (doctor) find('doctors', doctor);
+    if (time && !/^([01]\d|2[0-3]):(00|30)$/.test(time)) fail('Оберіть час із кроком 30 хвилин.');
     db.prepare('INSERT INTO requests (patient_id, doctor_id, date, time, note, status) VALUES (?, ?, ?, ?, ?, ?)')
       .run(patient, doctor, date, time, String(body.note || '').slice(0, 500), 'Нова');
   } else if (pathname === '/api/requests/reject') {
@@ -375,7 +380,8 @@ function action(user, pathname, body) {
         .run(patientId, doctorId, date, time, status);
     }
     const savedId = own || db.prepare('SELECT last_insert_rowid() AS id').get().id;
-    db.prepare('UPDATE appointments SET note = ? WHERE id = ?').run(String(body.note || '').slice(0, 500), savedId);
+    const note = body.request_id ? db.prepare('SELECT note FROM requests WHERE id = ?').get(number(body.request_id))?.note : body.note;
+    if (note !== undefined) db.prepare('UPDATE appointments SET note = ? WHERE id = ?').run(String(note).slice(0, 500), savedId);
     if (body.request_id) {
       const requestId = number(body.request_id);
       const request = db.prepare("SELECT * FROM requests WHERE id = ? AND patient_id = ? AND status = 'Нова'")
@@ -519,7 +525,7 @@ const server = http.createServer(async (req, res) => {
       const user = currentUser(req);
       if (req.method === 'GET' && url.pathname === '/api/state') return sendJson(res, 200, state(user));
       if (req.method === 'GET' && url.pathname === '/api/schedule') return sendJson(res, 200, schedule(user, url.searchParams.get('date') || ''));
-      if (req.method === 'GET' && url.pathname === '/api/calendar') return sendJson(res, 200, calendar(user, number(url.searchParams.get('doctor_id'))));
+      if (req.method === 'GET' && url.pathname === '/api/calendar') return sendJson(res, 200, calendar(user, number(url.searchParams.get('doctor_id')), url.searchParams.get('from') || ''));
       if (req.method !== 'POST') fail('Метод не підтримується.', 405);
       const body = await readJson(req);
       if (url.pathname === '/api/login') {
