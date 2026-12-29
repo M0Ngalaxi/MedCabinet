@@ -283,14 +283,28 @@ function medicalForm(a) {
     '/api/appointments/medical', 'Заключення збережено.', { id: a.id });
 }
 
+function withGrid(form) {
+  const el = form.elements, box = form.querySelector('[data-slots]');
+  const draw = () => {
+    if (!el.doctor_id.value) { box.innerHTML = '<p>Оберіть лікаря, щоб побачити вільний час.</p>'; return; }
+    drawGrid(box, el.doctor_id.value, el.date.value, (d, t) => {
+      el.date.value = d;
+      if (![...el.time.options].some(o => o.value === t)) el.time.add(new Option(t, t));
+      el.time.value = t;
+    }, `${el.date.value} ${el.time.value}`);
+  };
+  [el.doctor_id, el.date].forEach(i => i.addEventListener('change', draw));
+  draw();
+}
+
 const forms = {
   patient: () => formPage('Новий пацієнт', 'Усі поля обов’язкові.', field('ПІБ', 'name') + field('Ідентифікаційний номер', 'identifier') + field('Дата народження', 'birth_date', 'date') + field('Вік', 'age', 'number') + field('Телефон', 'phone', 'tel') + field('Місце проживання', 'address'), '/api/patients', 'Пацієнта додано.'),
   appointment: () => appointmentForm(),
-  request: () => formPage('Заява на прийом', 'Оберіть лікаря. Дату й час можна не вказувати.',
+  request: () => withGrid(formPage('Заява на прийом', 'Оберіть лікаря. Дату й час можна не вказувати.',
     (role() === 'admin' ? select('Пацієнт', 'patient_id', patientOptions(), '') : '') +
     select('Лікар', 'doctor_id', [['', 'Оберіть лікаря'], ...docOptions()], '') +
     `<label class="field">Дата<input name="date" type="date" min="${iso(new Date())}"></label>` + select('Час', 'time', [['', 'Не вказувати'], ...Array.from({ length: 20 }, (_, i) => { const t = `${String(8 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`; return [t, t]; })], '', false),
-    '/api/requests', 'Заяву надіслано.', {}, 'Подати заяву'),
+    '/api/requests', 'Заяву надіслано.', {}, 'Подати заяву')),
   doctor: d => formPage(d ? 'Редагування лікаря' : 'Новий лікар', 'Робочі дні: 1 = пн … 7 = нд.', field('ПІБ', 'name', 'text', d?.name) + field('Спеціальність', 'specialty', 'text', d?.specialty) + field('Кабінет', 'office', 'text', d?.office) + field('Робочі дні', 'work_days', 'text', d?.work_days || '1,2,3,4,5') + field('Початок', 'work_start', 'time', d?.work_start || '09:00') + field('Кінець', 'work_end', 'time', d?.work_end || '17:00'), '/api/doctors', 'Лікаря збережено.', { id: d?.id }),
   ward: () => formPage('Нова палата', 'Назва у форматі «Відділення · Палата 5».', field('Назва', 'name') + field('Місткість', 'capacity', 'number') + field('Зайнято', 'occupied', 'number', 0), '/api/wards', 'Палату додано.')
 };

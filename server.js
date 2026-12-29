@@ -294,7 +294,7 @@ function state(user) {
 }
 
 function calendar(user, doctorId, from) {
-  need(user, STAFF);
+  need(user, [...STAFF, 'patient']);
   const doctor = find('doctors', doctorId);
   const today = localDay(new Date());
   const start = /^\d{4}-\d{2}-\d{2}$/.test(from) && from > today ? from : today;
